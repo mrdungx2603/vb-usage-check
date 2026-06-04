@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vb-usage-check"
+version = "0.1.0"
+description = "Kiểm tra token usage & chi phí vibe code (Claude Code) cho project"
+requires-python = ">=3.10"
+dependencies = [
+    "rich>=13.0.0",
+    "tiktoken>=0.5.0",
+    "requests>=2.28.0",
+]
+
+[project.scripts]
+vb_usage_check = "vb_usage_check:main"
+
+[tool.setuptools]
+py-modules = ["vb_usage_check"]
