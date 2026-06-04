@@ -1,5 +1,11 @@
 # vb_usage_check 🔮
 
+[![Python](https://img.shields.io/badge/python-3.10%2B-blue?logo=python&logoColor=white)](https://www.python.org/)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Rich](https://img.shields.io/badge/terminal-rich-ff69b4)](https://github.com/Textualize/rich)
+[![Claude Code](https://img.shields.io/badge/claude--code-v2.1%2B-orange)](https://claude.ai/code)
+[![LiteLLM](https://img.shields.io/badge/pricing-LiteLLM-6366f1)](https://github.com/BerriAI/litellm)
+
 Kiểm tra token usage & chi phí vibe code (Claude Code) cho project của bạn.
 
 ## Cài đặt
@@ -15,7 +21,7 @@ cd my-project/
 vb_usage_check
 ```
 
-Sẽ hiển thị báo cáo chi tiết trên terminal và tự động lưu file Markdown.
+Sẽ hiển thị báo cáo chi tiết trên terminal và tự động lưu file Markdown vào thư mục `reports/`.
 
 ### Options
 

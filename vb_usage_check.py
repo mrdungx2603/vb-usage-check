@@ -789,7 +789,9 @@ class Reporter:
         project_name = self.project_path.name or "project"
         date_str = datetime.now().strftime("%Y-%m-%d")
         filename = f"vibe_usage_report_{project_name}_{date_str}.md"
-        return filename
+        reports_dir = Path("reports")
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        return str(reports_dir / filename)
 
     def _save_markdown(self):
         """Save the report as a Markdown file."""
