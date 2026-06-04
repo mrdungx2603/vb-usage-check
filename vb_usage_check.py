@@ -95,6 +95,22 @@ class TranscriptUsage:
     cache_read_tokens: int = 0
     session_count: int = 1
 
+
+@dataclass
+class CostReport:
+    model: str
+    input_tokens: int
+    output_tokens: int
+    cache_write_tokens: int
+    cache_read_tokens: int
+    session_count: int
+    input_cost: float = 0.0
+    output_cost: float = 0.0
+    cache_write_cost: float = 0.0
+    cache_read_cost: float = 0.0
+    total_cost: float = 0.0
+    pricing_found: bool = True
+
 console = Console()
 
 
@@ -287,6 +303,169 @@ class TranscriptReader:
             reverse=True,
         )
         return result, warnings
+
+
+class CostCalculator:
+    """Fetches live pricing from LiteLLM and computes costs."""
+
+    EMBEDDED_FALLBACK: dict = {
+        "claude-sonnet-4-6": {
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+            "cache_creation_input_token_cost": 3.75e-06,
+            "cache_read_input_token_cost": 3e-07,
+        },
+        "claude-sonnet-4-5": {
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+            "cache_creation_input_token_cost": 3.75e-06,
+            "cache_read_input_token_cost": 3e-07,
+        },
+        "claude-opus-4-8": {
+            "input_cost_per_token": 1.5e-05,
+            "output_cost_per_token": 7.5e-05,
+            "cache_creation_input_token_cost": 3.75e-06,
+            "cache_read_input_token_cost": 1.5e-06,
+        },
+        "claude-opus-4": {
+            "input_cost_per_token": 1.5e-05,
+            "output_cost_per_token": 7.5e-05,
+            "cache_creation_input_token_cost": 3.75e-06,
+            "cache_read_input_token_cost": 1.5e-06,
+        },
+        "claude-haiku-4-5": {
+            "input_cost_per_token": 8e-07,
+            "output_cost_per_token": 4e-06,
+            "cache_creation_input_token_cost": 2e-07,
+            "cache_read_input_token_cost": 8e-08,
+        },
+        "claude-3.5-haiku": {
+            "input_cost_per_token": 8e-07,
+            "output_cost_per_token": 4e-06,
+            "cache_creation_input_token_cost": 2e-07,
+            "cache_read_input_token_cost": 8e-08,
+        },
+        "claude-3.5-sonnet": {
+            "input_cost_per_token": 3e-06,
+            "output_cost_per_token": 1.5e-05,
+            "cache_creation_input_token_cost": 3.75e-06,
+            "cache_read_input_token_cost": 3e-07,
+        },
+        "deepseek-v4-pro": {
+            "input_cost_per_token": 5e-07,
+            "output_cost_per_token": 2e-06,
+        },
+        "deepseek-v3": {
+            "input_cost_per_token": 2.7e-07,
+            "output_cost_per_token": 1.1e-06,
+        },
+        "deepseek-chat": {
+            "input_cost_per_token": 2.7e-07,
+            "output_cost_per_token": 1.1e-06,
+        },
+    }
+
+    def fetch_prices(self, warnings: list[str]) -> tuple[dict, str]:
+        """Fetch prices from LiteLLM. Returns (pricing_dict, date_string)."""
+        try:
+            resp = requests.get(LITELLM_PRICES_URL, timeout=15)
+            resp.raise_for_status()
+            data = resp.json()
+            pricing_date = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            return data, pricing_date
+        except requests.RequestException as e:
+            warnings.append(
+                f"⚠️  Không fetch được giá từ LiteLLM ({e}), "
+                "dùng giá fallback tích hợp"
+            )
+            return self.EMBEDDED_FALLBACK, "fallback"
+
+    def calculate(
+        self,
+        transcript_usages: list[TranscriptUsage],
+        pricing_data: dict,
+        warnings: list[str],
+    ) -> list[CostReport]:
+        """Compute cost for each model's usage."""
+        reports: list[CostReport] = []
+
+        for usage in transcript_usages:
+            model = usage.model
+            pricing = self._find_model_price(model, pricing_data)
+
+            report = CostReport(
+                model=model,
+                input_tokens=usage.input_tokens,
+                output_tokens=usage.output_tokens,
+                cache_write_tokens=usage.cache_write_tokens,
+                cache_read_tokens=usage.cache_read_tokens,
+                session_count=usage.session_count,
+            )
+
+            if pricing is None:
+                report.pricing_found = False
+                warnings.append(f"⚠️  Không tìm thấy giá cho model: {model}")
+                reports.append(report)
+                continue
+
+            report.input_cost = usage.input_tokens * pricing.get(
+                "input_cost_per_token", 0
+            )
+            report.output_cost = usage.output_tokens * pricing.get(
+                "output_cost_per_token", 0
+            )
+            report.cache_write_cost = usage.cache_write_tokens * pricing.get(
+                "cache_creation_input_token_cost", 0
+            )
+            report.cache_read_cost = usage.cache_read_tokens * pricing.get(
+                "cache_read_input_token_cost", 0
+            )
+            report.total_cost = (
+                report.input_cost
+                + report.output_cost
+                + report.cache_write_cost
+                + report.cache_read_cost
+            )
+            reports.append(report)
+
+        return reports
+
+    def _find_model_price(self, model_name: str, pricing_data: dict) -> dict | None:
+        """Find pricing for a model, trying multiple matching strategies."""
+        # Strategy 1: Exact match
+        if model_name in pricing_data:
+            return pricing_data[model_name]
+
+        # Strategy 2: Try with provider prefixes
+        candidates = [
+            f"anthropic/{model_name}",
+            f"deepseek/{model_name}",
+            f"anthropic.{model_name}",
+            f"us.anthropic.{model_name}",
+        ]
+        for c in candidates:
+            if c in pricing_data:
+                return pricing_data[c]
+
+        # Strategy 3: Fuzzy match — find entries containing model name parts
+        model_lower = model_name.lower().replace("-", "").replace(".", "").replace("_", "")
+        for key in pricing_data:
+            key_clean = key.lower().replace("-", "").replace(".", "").replace("/", "").replace("_", "")
+            if model_lower in key_clean:
+                entry = pricing_data[key]
+                if "input_cost_per_token" in entry and entry["input_cost_per_token"] > 0:
+                    return entry
+
+        return None
+
+    def estimate_codebase_cost(
+        self, tokens: int, pricing_data: dict, model: str = "claude-sonnet-4-6"
+    ) -> float:
+        """Estimate cost to load entire codebase once."""
+        pricing = self._find_model_price(model, pricing_data)
+        if pricing is None:
+            return 0.0
+        return tokens * pricing.get("input_cost_per_token", 3e-06)
 
 
 def main():
