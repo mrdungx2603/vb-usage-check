@@ -456,6 +456,10 @@ class CostCalculator:
                 if "input_cost_per_token" in entry and entry["input_cost_per_token"] > 0:
                     return entry
 
+        # Strategy 4: Fallback to embedded pricing
+        if model_name in self.EMBEDDED_FALLBACK:
+            return self.EMBEDDED_FALLBACK[model_name]
+
         return None
 
     def estimate_codebase_cost(
