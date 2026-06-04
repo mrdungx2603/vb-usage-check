@@ -282,8 +282,8 @@ class TranscriptReader:
                         agg = aggregated[model]
                         agg.input_tokens += input_tokens
                         agg.output_tokens += output_tokens
-                        agg.cache_write_tokens += cache_write
-                        agg.cache_read_tokens += cache_read
+                        agg.cache_write_tokens = max(agg.cache_write_tokens, cache_write)
+                        agg.cache_read_tokens = max(agg.cache_read_tokens, cache_read)
 
                         if session_id not in sessions_seen[model]:
                             sessions_seen[model].add(session_id)
@@ -408,17 +408,25 @@ class CostCalculator:
                 reports.append(report)
                 continue
 
-            report.input_cost = usage.input_tokens * pricing.get(
-                "input_cost_per_token", 0
-            )
+            # Cache tokens are subset of input; only apply caching if model supports it
+            has_caching = "cache_read_input_token_cost" in pricing
+            if has_caching:
+                non_cached_input = max(0, usage.input_tokens - usage.cache_read_tokens)
+                report.input_cost = non_cached_input * pricing.get(
+                    "input_cost_per_token", 0
+                )
+                report.cache_read_cost = usage.cache_read_tokens * pricing.get(
+                    "cache_read_input_token_cost", 0
+                )
+                report.cache_write_cost = usage.cache_write_tokens * pricing.get(
+                    "cache_creation_input_token_cost", 0
+                )
+            else:
+                report.input_cost = usage.input_tokens * pricing.get(
+                    "input_cost_per_token", 0
+                )
             report.output_cost = usage.output_tokens * pricing.get(
                 "output_cost_per_token", 0
-            )
-            report.cache_write_cost = usage.cache_write_tokens * pricing.get(
-                "cache_creation_input_token_cost", 0
-            )
-            report.cache_read_cost = usage.cache_read_tokens * pricing.get(
-                "cache_read_input_token_cost", 0
             )
             report.total_cost = (
                 report.input_cost
