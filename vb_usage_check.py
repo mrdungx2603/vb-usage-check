@@ -84,6 +84,17 @@ class CodebaseStats:
     by_language: dict = field(default_factory=dict)
     files: list = field(default_factory=list)
 
+
+@dataclass
+class TranscriptUsage:
+    session_id: str
+    model: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
+    session_count: int = 1
+
 console = Console()
 
 
@@ -199,6 +210,83 @@ class CodebaseScanner:
                 break
 
         return stats
+
+
+class TranscriptReader:
+    """Reads and parses Claude Code transcript JSONL files."""
+
+    def read(self, project_path: Path) -> tuple[list[TranscriptUsage], list[str]]:
+        """Read all transcripts for a project. Returns (usages, warnings)."""
+        warnings: list[str] = []
+        transcript_dir = project_to_transcript_dir(str(project_path))
+
+        if not transcript_dir.exists() or not transcript_dir.is_dir():
+            return [], warnings
+
+        # Aggregate by model: model -> aggregated usage
+        aggregated: dict[str, TranscriptUsage] = {}
+        sessions_seen: dict[str, set[str]] = defaultdict(set)
+
+        jsonl_files = sorted(transcript_dir.glob("*.jsonl"))
+        corrupt_lines = 0
+
+        for jsonl_file in jsonl_files:
+            try:
+                with open(jsonl_file, "r", encoding="utf-8") as f:
+                    for line in f:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        try:
+                            obj = json.loads(line)
+                        except json.JSONDecodeError:
+                            corrupt_lines += 1
+                            continue
+
+                        if obj.get("type") != "assistant":
+                            continue
+
+                        msg = obj.get("message", {})
+                        model = msg.get("model", "unknown")
+                        usage = msg.get("usage", {})
+
+                        session_id = obj.get("sessionId", jsonl_file.stem)
+                        input_tokens = usage.get("input_tokens", 0)
+                        output_tokens = usage.get("output_tokens", 0)
+                        cache_write = usage.get("cache_creation_input_tokens", 0)
+                        cache_read = usage.get("cache_read_input_tokens", 0)
+
+                        if model not in aggregated:
+                            aggregated[model] = TranscriptUsage(
+                                session_id=session_id,
+                                model=model,
+                                session_count=0,
+                            )
+
+                        agg = aggregated[model]
+                        agg.input_tokens += input_tokens
+                        agg.output_tokens += output_tokens
+                        agg.cache_write_tokens += cache_write
+                        agg.cache_read_tokens += cache_read
+
+                        if session_id not in sessions_seen[model]:
+                            sessions_seen[model].add(session_id)
+                            agg.session_count += 1
+
+            except (OSError, PermissionError):
+                warnings.append(f"Không đọc được file: {jsonl_file}")
+                continue
+
+        if corrupt_lines > 0:
+            warnings.append(f"Đã bỏ qua {corrupt_lines} dòng JSONL lỗi")
+
+        # Sort by total tokens descending
+        result = sorted(
+            aggregated.values(),
+            key=lambda u: u.input_tokens + u.output_tokens,
+            reverse=True,
+        )
+        return result, warnings
 
 
 def main():
