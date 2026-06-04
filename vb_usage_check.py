@@ -101,7 +101,7 @@ console = Console()
 def project_to_transcript_dir(project_path: str) -> Path:
     """Convert project path to transcript directory name."""
     abs_path = str(Path(project_path).resolve())
-    dir_name = abs_path.lstrip("/").replace("/", "-")
+    dir_name = abs_path.lstrip("/").replace("/", "-").replace("_", "-")
     # Handle worktree paths: strip --claude-worktrees-- suffix
     if "--claude-worktrees--" in dir_name:
         dir_name = dir_name.split("--claude-worktrees--")[0]
