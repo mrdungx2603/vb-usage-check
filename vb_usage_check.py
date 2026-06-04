@@ -67,6 +67,23 @@ LANGUAGE_MAP = {
     ".prisma": "Prisma", ".envrc": "Env",
 }
 
+
+@dataclass
+class FileInfo:
+    path: str
+    language: str
+    lines: int
+    tokens: int
+
+
+@dataclass
+class CodebaseStats:
+    total_files: int
+    total_lines: int
+    total_tokens: int
+    by_language: dict = field(default_factory=dict)
+    files: list = field(default_factory=list)
+
 console = Console()
 
 
@@ -95,6 +112,93 @@ def format_cost(cost: float) -> str:
 class TokenUsageError(Exception):
     """Base exception for vb_usage_check."""
     pass
+
+
+class CodebaseScanner:
+    """Scans project folder and estimates token count for each file."""
+
+    def __init__(self, project_path: Path, max_files: int = 50_000):
+        self.project_path = project_path
+        self.max_files = max_files
+        self._tokenizer: Optional[tiktoken.Encoding] = None
+
+    @property
+    def tokenizer(self) -> tiktoken.Encoding:
+        if self._tokenizer is None:
+            try:
+                self._tokenizer = tiktoken.get_encoding("cl100k_base")
+            except Exception:
+                try:
+                    self._tokenizer = tiktoken.get_encoding("o200k_base")
+                except Exception:
+                    self._tokenizer = tiktoken.get_encoding("p50k_base")
+        return self._tokenizer
+
+    def scan(self) -> CodebaseStats:
+        stats = CodebaseStats(total_files=0, total_lines=0, total_tokens=0)
+
+        for dirpath, dirnames, filenames in os.walk(self.project_path):
+            # Skip unwanted directories
+            dirnames[:] = [
+                d for d in dirnames
+                if d not in SKIP_DIRS
+                and not d.startswith(".")
+            ]
+
+            for filename in filenames:
+                filepath = Path(dirpath) / filename
+                rel_path = str(filepath.relative_to(self.project_path))
+
+                ext = filepath.suffix.lower()
+                if filename.startswith("Dockerfile"):
+                    ext = ".dockerfile"
+
+                if ext in SKIP_EXTENSIONS:
+                    continue
+
+                language = LANGUAGE_MAP.get(ext, "Other")
+
+                try:
+                    content = filepath.read_text(encoding="utf-8", errors="replace")
+                except (OSError, PermissionError):
+                    continue
+
+                lines = content.count("\n") + (0 if content.endswith("\n") else 1)
+
+                if not content.strip():
+                    tokens = 0
+                else:
+                    try:
+                        tokens = len(self.tokenizer.encode(content))
+                    except Exception:
+                        tokens = len(content) // 4
+
+                lang_key = language
+                if lang_key not in stats.by_language:
+                    stats.by_language[lang_key] = {
+                        "files": 0, "lines": 0, "tokens": 0
+                    }
+
+                stats.by_language[lang_key]["files"] += 1
+                stats.by_language[lang_key]["lines"] += lines
+                stats.by_language[lang_key]["tokens"] += tokens
+                stats.total_files += 1
+                stats.total_lines += lines
+                stats.total_tokens += tokens
+
+                if len(stats.files) < 5000:
+                    stats.files.append(FileInfo(
+                        path=rel_path, language=language,
+                        lines=lines, tokens=tokens,
+                    ))
+
+                if stats.total_files >= self.max_files:
+                    break
+
+            if stats.total_files >= self.max_files:
+                break
+
+        return stats
 
 
 def main():
